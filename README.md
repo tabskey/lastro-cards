@@ -60,6 +60,29 @@ dotnet run --project src/Cards.Api
 
 Para o Kill Switch: `Resilience__KillSwitchActivationThreshold`, `Resilience__KillSwitchTripThreshold` e `Resilience__KillSwitchRestartTimeout`.
 
+## Consulta de cartões
+
+`GET /api/v1/cartoes/{clienteId}` devolve os cartões mascarados do cliente e o limite por cartão.
+
+```bash
+curl http://localhost:5175/api/v1/cartoes/<clienteId>
+```
+
+```json
+{
+  "customerId": "...",
+  "maxCards": 2,
+  "limitPerCard": 5000.00,
+  "cards": [
+    { "maskedNumber": "**** **** **** 1234", "expiry": "12/31", "limit": 5000.00, "status": "Active" }
+  ]
+}
+```
+
+- **404:** o cliente não tem cartões (proposta negada ou ainda não processada).
+- **Aberto nesta entrega:** sem JWT; a checagem de dono é um próximo passo (ARCHITECTURE §18.1).
+- O nome do titular não é devolvido de propósito (minimização, LGPD).
+
 ## Variáveis de ambiente
 
 | Variável | Descrição |

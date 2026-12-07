@@ -1,4 +1,5 @@
 using Cards.Api.Domain;
+using Cards.Api.Features.GetCustomerCards;
 using Cards.Api.Features.IssueCards;
 using Cards.Api.Infrastructure;
 
@@ -30,6 +31,7 @@ builder.Services.AddSingleton<ICustomerCardsRepository, CustomerCardsRepository>
 builder.Services.AddHostedService<MongoIndexInitializer>();
 builder.Services.AddSingleton<IRandomDigitSource, CryptoRandomDigitSource>();
 builder.Services.AddSingleton<CardNumberGenerator>();
+builder.Services.AddScoped<GetCustomerCardsHandler>();
 builder.Services.AddSingleton(TimeProvider.System);
 // The binder appends config items to array defaults, so the arrays are read on their own to replace them.
 var resilienceSection = builder.Configuration.GetSection(ConsumerResilienceOptions.Section);
@@ -80,5 +82,6 @@ builder.Services.AddHealthChecks()
 var app = builder.Build();
 
 app.MapHealthChecks("/health");
+app.MapGetCustomerCards();
 
 app.Run();
