@@ -2,7 +2,7 @@
 
 Serviço de cartões do Lastro: consome `PropostaGerada` e emite os cartões da faixa (1 ou 2). Faz parte do projeto [lastro](https://github.com/tabskey/lastro), onde estão a visão geral, a `ARCHITECTURE.md` e o `ROADMAP.md`.
 
-Estado atual: esqueleto .NET 10 (Minimal API) com Serilog em JSON e `/health`.
+Estado atual: esqueleto .NET 10 (Minimal API) com Serilog em JSON, persistência em MongoDB e `/health`.
 
 ## Como rodar
 
@@ -14,9 +14,17 @@ dotnet test
 
 Requer o .NET 10 SDK.
 
+## Persistência
+
+MongoDB, banco `cards`, coleção `customer_cards`: um documento por cliente (`_id` = `customerId`, com `proposalId`, `maxCards`, `limitPerCard` e `cards`). Do cartão só se guardam os 4 últimos dígitos. O índice único `ux_proposalId` é criado na subida; se o Mongo estiver fora, a app sobe mesmo assim e o `/health` responde Unhealthy (ele faz ping no Mongo).
+
 ## Variáveis de ambiente
 
-Nenhuma além das padrão do ASP.NET Core (`ASPNETCORE_URLS`, `ASPNETCORE_ENVIRONMENT`).
+| Variável | Descrição |
+|---|---|
+| `ConnectionStrings__Cards` | Connection string do MongoDB. Obrigatória; em desenvolvimento vem do `appsettings.Development.json`. |
+
+Além das padrão do ASP.NET Core (`ASPNETCORE_URLS`, `ASPNETCORE_ENVIRONMENT`).
 
 ## CI
 

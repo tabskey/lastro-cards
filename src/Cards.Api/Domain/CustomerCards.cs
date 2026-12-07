@@ -10,7 +10,7 @@ public sealed record Card(string Last4, string HolderName, string Expiry, decima
 
 public sealed class CustomerCards
 {
-    private CustomerCards(Guid customerId, Guid proposalId, int maxCards, decimal limitPerCard, List<Card> cards)
+    internal CustomerCards(Guid customerId, Guid proposalId, int maxCards, decimal limitPerCard, IReadOnlyList<Card> cards)
     {
         CustomerId = customerId;
         ProposalId = proposalId;
