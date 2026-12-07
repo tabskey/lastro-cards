@@ -6,7 +6,7 @@ namespace Cards.UnitTests.Domain;
 
 public class CardNumberGeneratorTests
 {
-    private static CardNumberGenerator CreateSut(int seed = 42) => new(new Random(seed));
+    private static CardNumberGenerator CreateSut(int seed = 42) => new(new SeededDigitSource(seed));
 
     [Fact]
     public void Generate_Default_Returns16DigitsStartingWithTestBin()

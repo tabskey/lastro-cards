@@ -36,7 +36,9 @@ public static class CardsMongoMapping
             BsonClassMap.RegisterClassMap<CustomerCards>(cm =>
             {
                 cm.MapConstructor(
-                    typeof(CustomerCards).GetConstructors(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)[0],
+                    typeof(CustomerCards).GetConstructor(
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
+                        [typeof(Guid), typeof(Guid), typeof(int), typeof(decimal), typeof(IReadOnlyList<Card>)])!,
                     nameof(CustomerCards.CustomerId), nameof(CustomerCards.ProposalId), nameof(CustomerCards.MaxCards),
                     nameof(CustomerCards.LimitPerCard), nameof(CustomerCards.Cards));
                 cm.MapIdMember(c => c.CustomerId);

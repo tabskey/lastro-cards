@@ -1,16 +1,16 @@
 using System.Globalization;
 
-using Lastro.Contracts;
-
 namespace Cards.Api.Domain;
 
 public enum CardStatus { Active }
+
+public enum IssuanceDecision { Issue, Duplicate, Conflict }
 
 public sealed record Card(string Last4, string HolderName, string Expiry, decimal Limit, CardStatus Status);
 
 public sealed class CustomerCards
 {
-    internal CustomerCards(Guid customerId, Guid proposalId, int maxCards, decimal limitPerCard, IReadOnlyList<Card> cards)
+    private CustomerCards(Guid customerId, Guid proposalId, int maxCards, decimal limitPerCard, IReadOnlyList<Card> cards)
     {
         CustomerId = customerId;
         ProposalId = proposalId;
@@ -25,19 +25,22 @@ public sealed class CustomerCards
     public decimal LimitPerCard { get; }
     public IReadOnlyList<Card> Cards { get; }
 
-    public static CustomerCards IssueFrom(PropostaGerada proposal, CardNumberGenerator generator, TimeProvider clock)
+    public static CustomerCards IssueFrom(
+        Guid customerId, Guid proposalId, string holderName, int maxCards, decimal limitPerCard,
+        CardNumberGenerator generator, TimeProvider clock)
     {
-        if (proposal.Status != ProposalStatus.Approved)
-            throw new InvalidOperationException("Cannot issue cards for a denied proposal.");
-
-        ArgumentOutOfRangeException.ThrowIfLessThan(proposal.MaxCards, 1);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(proposal.LimitPerCard);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCards, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(limitPerCard, 0m);
 
         var expiry = clock.GetUtcNow().AddYears(5).ToString("MM/yy", CultureInfo.InvariantCulture);
-        var cards = Enumerable.Range(0, proposal.MaxCards)
-            .Select(_ => new Card(generator.Generate().Last4, proposal.CustomerName, expiry, proposal.LimitPerCard, CardStatus.Active))
+        var cards = Enumerable.Range(0, maxCards)
+            .Select(_ => new Card(generator.Generate().Last4, holderName, expiry, limitPerCard, CardStatus.Active))
             .ToList();
-
-        return new CustomerCards(proposal.CustomerId, proposal.ProposalId, proposal.MaxCards, proposal.LimitPerCard, cards);
+        return new CustomerCards(customerId, proposalId, maxCards, limitPerCard, cards);
     }
+
+    public static IssuanceDecision Decide(Guid customerId, Guid proposalId, CustomerCards? existing) =>
+        existing is null ? IssuanceDecision.Issue
+        : existing.CustomerId == customerId && existing.ProposalId == proposalId ? IssuanceDecision.Duplicate
+        : IssuanceDecision.Conflict;
 }

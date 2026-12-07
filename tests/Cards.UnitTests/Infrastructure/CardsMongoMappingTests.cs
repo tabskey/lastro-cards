@@ -1,8 +1,6 @@
 using Cards.Api.Domain;
 using Cards.Api.Infrastructure;
 
-using Lastro.Contracts;
-
 using Microsoft.Extensions.Time.Testing;
 
 using MongoDB.Bson;
@@ -17,9 +15,8 @@ public class CardsMongoMappingTests
 
     private static CustomerCards Issued()
     {
-        var proposal = new PropostaGerada(Guid.NewGuid(), Guid.NewGuid(), "Maria Silva", 700,
-            ProposalStatus.Approved, 2, 5000m, Now);
-        return CustomerCards.IssueFrom(proposal, new CardNumberGenerator(new Random(1)), new FakeTimeProvider(Now));
+        return CustomerCards.IssueFrom(Guid.NewGuid(), Guid.NewGuid(), "Maria Silva", 2, 5000m,
+            new CardNumberGenerator(new SeededDigitSource(1)), new FakeTimeProvider(Now));
     }
 
     [Fact]

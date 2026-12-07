@@ -1,7 +1,5 @@
 using Cards.Api.Domain;
 
-using Lastro.Contracts;
-
 using Microsoft.Extensions.Time.Testing;
 
 namespace Cards.UnitTests.Domain;
@@ -10,30 +8,30 @@ public class CustomerCardsTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 7, 10, 0, 0, TimeSpan.Zero);
 
-    private static PropostaGerada Approved(
-        int score = 700, int maxCards = 2, decimal limit = 5000m, string name = "Maria Silva") =>
-        new(Guid.NewGuid(), Guid.NewGuid(), name, score, ProposalStatus.Approved, maxCards, limit, Now);
+    private static readonly Guid CustomerId = Guid.NewGuid();
+    private static readonly Guid ProposalId = Guid.NewGuid();
 
-    private static CardNumberGenerator Gen(int seed = 42) => new(new Random(seed));
+    private static CustomerCards Issue(int maxCards = 2, decimal limit = 5000m, string name = "Maria Silva",
+        int seed = 42, DateTimeOffset? at = null) =>
+        CustomerCards.IssueFrom(CustomerId, ProposalId, name, maxCards, limit, Gen(seed), ClockAt(at ?? Now));
+
+    private static CardNumberGenerator Gen(int seed = 42) => new(new SeededDigitSource(seed));
 
     private static FakeTimeProvider ClockAt(DateTimeOffset at) => new(at);
 
     [Theory]
-    [InlineData(101, 1, 1000)]
-    [InlineData(500, 1, 1000)]
-    [InlineData(501, 2, 5000)]
-    [InlineData(1000, 2, 5000)]
-    public void IssueFrom_ApprovedBand_IssuesAllCardsWithEntitlement(int score, int maxCards, int limit)
+    [InlineData(1, 1000)]
+    [InlineData(2, 5000)]
+    public void IssueFrom_ApprovedBand_IssuesAllCardsWithEntitlement(int maxCards, int limit)
     {
         // Arrange
-        var proposal = Approved(score, maxCards, limit);
 
         // Act
-        var sut = CustomerCards.IssueFrom(proposal, Gen(), ClockAt(Now));
+        var sut = Issue(maxCards, limit);
 
         // Assert
-        Assert.Equal(proposal.CustomerId, sut.CustomerId);
-        Assert.Equal(proposal.ProposalId, sut.ProposalId);
+        Assert.Equal(CustomerId, sut.CustomerId);
+        Assert.Equal(ProposalId, sut.ProposalId);
         Assert.Equal(maxCards, sut.MaxCards);
         Assert.Equal(limit, sut.LimitPerCard);
         Assert.Equal(maxCards, sut.Cards.Count);
@@ -44,10 +42,9 @@ public class CustomerCardsTests
     public void IssueFrom_Approved_SetsHolderNameAndActiveStatus()
     {
         // Arrange
-        var proposal = Approved(name: "Maria Silva");
 
         // Act
-        var sut = CustomerCards.IssueFrom(proposal, Gen(), ClockAt(Now));
+        var sut = Issue(name: "Maria Silva");
 
         // Assert
         Assert.All(sut.Cards, c =>
@@ -63,10 +60,10 @@ public class CustomerCardsTests
     public void IssueFrom_Approved_ExpiryIsFiveYearsAheadAsMmYy(int y, int m, int d, string expected)
     {
         // Arrange
-        var clock = ClockAt(new DateTimeOffset(y, m, d, 0, 0, 0, TimeSpan.Zero));
+        var at = new DateTimeOffset(y, m, d, 0, 0, 0, TimeSpan.Zero);
 
         // Act
-        var sut = CustomerCards.IssueFrom(Approved(), Gen(), clock);
+        var sut = Issue(at: at);
 
         // Assert
         Assert.All(sut.Cards, c => Assert.Equal(expected, c.Expiry));
@@ -80,7 +77,7 @@ public class CustomerCardsTests
         var expected = new[] { reference.Generate().Last4, reference.Generate().Last4 };
 
         // Act
-        var sut = CustomerCards.IssueFrom(Approved(maxCards: 2), Gen(7), ClockAt(Now));
+        var sut = Issue(maxCards: 2, seed: 7);
 
         // Assert
         Assert.All(sut.Cards, c =>
@@ -91,19 +88,6 @@ public class CustomerCardsTests
         Assert.Equal(expected, sut.Cards.Select(c => c.Last4));
     }
 
-    [Fact]
-    public void IssueFrom_Denied_ThrowsInvalidOperation()
-    {
-        // Arrange
-        var proposal = Approved() with { Status = ProposalStatus.Denied, MaxCards = 0, LimitPerCard = 0 };
-
-        // Act
-        var act = () => CustomerCards.IssueFrom(proposal, Gen(), ClockAt(Now));
-
-        // Assert
-        Assert.Throws<InvalidOperationException>(act);
-    }
-
     [Theory]
     [InlineData(0, 1000)]
     [InlineData(-1, 1000)]
@@ -112,12 +96,36 @@ public class CustomerCardsTests
     public void IssueFrom_ApprovedWithInvalidEntitlement_ThrowsArgumentOutOfRange(int maxCards, int limit)
     {
         // Arrange
-        var proposal = Approved(maxCards: maxCards, limit: limit);
 
         // Act
-        var act = () => CustomerCards.IssueFrom(proposal, Gen(), ClockAt(Now));
+        var act = () => Issue(maxCards, limit);
 
         // Assert
         Assert.Throws<ArgumentOutOfRangeException>(act);
+    }
+
+    public enum Existing { None, SameCustomerAndProposal, SameCustomerOtherProposal, OtherCustomerSameProposal }
+
+    [Theory]
+    [InlineData(Existing.None, IssuanceDecision.Issue)]
+    [InlineData(Existing.SameCustomerAndProposal, IssuanceDecision.Duplicate)]
+    [InlineData(Existing.SameCustomerOtherProposal, IssuanceDecision.Conflict)]
+    [InlineData(Existing.OtherCustomerSameProposal, IssuanceDecision.Conflict)]
+    public void Decide_ExistingDocument_ReturnsExpectedDecision(Existing kind, IssuanceDecision expected)
+    {
+        // Arrange
+        CustomerCards? existing = kind switch
+        {
+            Existing.None => null,
+            Existing.SameCustomerAndProposal => CustomerCards.IssueFrom(CustomerId, ProposalId, "Maria", 1, 1000m, Gen(), ClockAt(Now)),
+            Existing.SameCustomerOtherProposal => CustomerCards.IssueFrom(CustomerId, Guid.NewGuid(), "Maria", 1, 1000m, Gen(), ClockAt(Now)),
+            _ => CustomerCards.IssueFrom(Guid.NewGuid(), ProposalId, "Maria", 1, 1000m, Gen(), ClockAt(Now)),
+        };
+
+        // Act
+        var decision = CustomerCards.Decide(CustomerId, ProposalId, existing);
+
+        // Assert
+        Assert.Equal(expected, decision);
     }
 }

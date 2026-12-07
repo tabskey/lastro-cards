@@ -17,6 +17,9 @@ public sealed class CustomerCardsRepository(IMongoDatabase db) : ICustomerCardsR
     public Task AddAsync(CustomerCards cards, CancellationToken ct) =>
         Collection.InsertOneAsync(cards, cancellationToken: ct);
 
+    public async Task<CustomerCards?> FindByCustomerOrProposalAsync(Guid customerId, Guid proposalId, CancellationToken ct) =>
+        await Collection.Find(c => c.CustomerId == customerId || c.ProposalId == proposalId).FirstOrDefaultAsync(ct);
+
     public async Task<CustomerCards?> GetByCustomerIdAsync(Guid customerId, CancellationToken ct) =>
         await Collection.Find(c => c.CustomerId == customerId).FirstOrDefaultAsync(ct);
 }
