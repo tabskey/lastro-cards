@@ -31,6 +31,14 @@ builder.Services.AddHostedService<MongoIndexInitializer>();
 builder.Services.AddSingleton<IRandomDigitSource, CryptoRandomDigitSource>();
 builder.Services.AddSingleton<CardNumberGenerator>();
 builder.Services.AddSingleton(TimeProvider.System);
+// The binder appends config items to array defaults, so the arrays are read on their own to replace them.
+var resilienceSection = builder.Configuration.GetSection(ConsumerResilienceOptions.Section);
+var resilience = (resilienceSection.Get<ConsumerResilienceOptions>() ?? new()) with
+{
+    RetryIntervals = resilienceSection.GetSection(nameof(ConsumerResilienceOptions.RetryIntervals)).Get<TimeSpan[]>() ?? new ConsumerResilienceOptions().RetryIntervals,
+    RedeliveryIntervals = resilienceSection.GetSection(nameof(ConsumerResilienceOptions.RedeliveryIntervals)).Get<TimeSpan[]>() ?? new ConsumerResilienceOptions().RedeliveryIntervals,
+};
+builder.Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(resilience));
 
 var rabbitHost = builder.Configuration["RabbitMq:Host"]
     ?? throw new InvalidOperationException("RabbitMq:Host is not configured");
@@ -41,7 +49,8 @@ var rabbitPassword = builder.Configuration["RabbitMq:Password"]
 
 builder.Services.AddMassTransit(x =>
 {
-    x.AddConsumer<PropostaGeradaConsumer>();
+    x.AddConsumer<PropostaGeradaConsumer, PropostaGeradaConsumerDefinition>();
+    x.AddDelayedMessageScheduler();
     x.UsingRabbitMq((ctx, cfg) =>
     {
         cfg.Host(rabbitHost, "/", h =>
@@ -49,6 +58,7 @@ builder.Services.AddMassTransit(x =>
             h.Username(rabbitUser);
             h.Password(rabbitPassword);
         });
+        cfg.UseDelayedMessageScheduler();
         cfg.ConfigureEndpoints(ctx);
     });
 });

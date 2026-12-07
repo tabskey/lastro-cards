@@ -180,4 +180,143 @@ public class PropostaGeradaConsumerTests
         Assert.NotEmpty(logger.Lines);
         Assert.DoesNotContain(logger.Lines, l => l.Contains(Name, StringComparison.OrdinalIgnoreCase));
     }
+
+    private static readonly ConsumerResilienceOptions FastRetry = new()
+    {
+        RetryIntervals = [TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(10)],
+        RedeliveryIntervals = [], // delayed redelivery needs the broker plugin; not exercised in unit tests
+    };
+
+    private static async Task<(ITestHarness Harness, ServiceProvider Provider)> StartResilientAsync(ICustomerCardsRepository repo)
+    {
+        var provider = new ServiceCollection()
+            .AddSingleton(repo)
+            .AddSingleton(new CardNumberGenerator(new SeededDigitSource(1)))
+            .AddSingleton<TimeProvider>(new FakeTimeProvider(Now))
+            .AddSingleton<ILogger<PropostaGeradaConsumer>>(new CapturingLogger<PropostaGeradaConsumer>())
+            .AddSingleton(Microsoft.Extensions.Options.Options.Create(FastRetry))
+            .AddMassTransitTestHarness(x => x.AddConsumer<PropostaGeradaConsumer, PropostaGeradaConsumerDefinition>())
+            .BuildServiceProvider(true);
+        var harness = provider.GetRequiredService<ITestHarness>();
+        await harness.Start();
+        return (harness, provider);
+    }
+
+    private static int Calls(ICustomerCardsRepository repo, string method) =>
+        repo.ReceivedCalls().Count(c => c.GetMethodInfo().Name == method);
+
+    [Fact]
+    public async Task Consume_TransientFailureThenSuccess_RetriesAndConsumesWithoutFault()
+    {
+        // Arrange
+        var message = Proposal(ProposalStatus.Approved, 800, 2, 5000);
+        var repo = Substitute.For<ICustomerCardsRepository>();
+        repo.FindByCustomerOrProposalAsync(default, default, default).ReturnsForAnyArgs(
+            _ => throw new TimeoutException(), _ => throw new TimeoutException(), _ => Task.FromResult<CustomerCards?>(null));
+        var (harness, provider) = await StartResilientAsync(repo);
+        await using var _ = provider;
+
+        // Act
+        await harness.Bus.Publish(message);
+
+        // Assert
+        Assert.True(await harness.Consumed.Any<PropostaGerada>(x => x.Context.Message.ProposalId == message.ProposalId));
+        Assert.True(await harness.GetConsumerHarness<PropostaGeradaConsumer>().Consumed.Any<PropostaGerada>());
+        Assert.False(await harness.Published.Any<Fault<PropostaGerada>>());
+        Assert.Equal(3, Calls(repo, nameof(ICustomerCardsRepository.FindByCustomerOrProposalAsync)));
+        Assert.Equal(1, Calls(repo, nameof(ICustomerCardsRepository.AddAsync)));
+    }
+
+    [Fact]
+    public async Task Consume_PersistentFailure_RetriesThenPublishesFault()
+    {
+        // Arrange
+        var message = Proposal(ProposalStatus.Approved, 800, 2, 5000);
+        var repo = Substitute.For<ICustomerCardsRepository>();
+        repo.FindByCustomerOrProposalAsync(default, default, default).ReturnsForAnyArgs<Task<CustomerCards?>>(_ => throw new TimeoutException());
+        var (harness, provider) = await StartResilientAsync(repo);
+        await using var _ = provider;
+
+        // Act
+        await harness.Bus.Publish(message);
+
+        // Assert
+        Assert.True(await harness.Published.Any<Fault<PropostaGerada>>());
+        Assert.Equal(4, Calls(repo, nameof(ICustomerCardsRepository.FindByCustomerOrProposalAsync)));
+        Assert.Equal(0, Calls(repo, nameof(ICustomerCardsRepository.AddAsync)));
+    }
+
+    [Fact]
+    public async Task Consume_InconsistentProposal_FaultsWithoutRetry()
+    {
+        // Arrange
+        var message = Proposal(ProposalStatus.Approved, 800, 2, 5000);
+        var repo = RepoWith(Stored.Conflicting, message);
+        var (harness, provider) = await StartResilientAsync(repo);
+        await using var _ = provider;
+
+        // Act
+        await harness.Bus.Publish(message);
+
+        // Assert
+        Assert.True(await harness.Published.Any<Fault<PropostaGerada>>());
+        Assert.Equal(1, Calls(repo, nameof(ICustomerCardsRepository.FindByCustomerOrProposalAsync)));
+    }
+
+    [Fact]
+    public async Task Consume_ArgumentOutOfRange_FaultsWithoutRetry()
+    {
+        // Arrange
+        var message = Proposal(ProposalStatus.Approved, 800, 0, 5000);
+        var repo = RepoWith(Stored.None, message);
+        var (harness, provider) = await StartResilientAsync(repo);
+        await using var _ = provider;
+
+        // Act
+        await harness.Bus.Publish(message);
+
+        // Assert
+        Assert.True(await harness.Published.Any<Fault<PropostaGerada>>());
+        Assert.Equal(1, Calls(repo, nameof(ICustomerCardsRepository.FindByCustomerOrProposalAsync)));
+        Assert.Equal(0, Calls(repo, nameof(ICustomerCardsRepository.AddAsync)));
+    }
+
+    [Fact]
+    public async Task Consume_InsertFailsButDocumentExistsOnRetry_TreatsAsDuplicate()
+    {
+        // Arrange
+        // Covers a concurrent duplicate insert and an insert that persisted but whose acknowledgement was lost.
+        var message = Proposal(ProposalStatus.Approved, 800, 2, 5000);
+        var matching = CustomerCards.IssueFrom(
+            message.CustomerId, message.ProposalId, Name, 1, 1000m, new CardNumberGenerator(new SeededDigitSource(7)), new FakeTimeProvider(Now));
+        var repo = Substitute.For<ICustomerCardsRepository>();
+        repo.FindByCustomerOrProposalAsync(default, default, default)
+            .ReturnsForAnyArgs(Task.FromResult<CustomerCards?>(null), Task.FromResult<CustomerCards?>(matching));
+        repo.AddAsync(default!, default).ReturnsForAnyArgs<Task>(_ => throw new InvalidOperationException("duplicate key"));
+        var (harness, provider) = await StartResilientAsync(repo);
+        await using var _ = provider;
+
+        // Act
+        await harness.Bus.Publish(message);
+
+        // Assert
+        Assert.True(await harness.GetConsumerHarness<PropostaGeradaConsumer>().Consumed.Any<PropostaGerada>());
+        Assert.False(await harness.Published.Any<Fault<PropostaGerada>>());
+        Assert.Equal(1, Calls(repo, nameof(ICustomerCardsRepository.AddAsync)));
+        Assert.Equal(2, Calls(repo, nameof(ICustomerCardsRepository.FindByCustomerOrProposalAsync)));
+    }
+
+    [Fact]
+    public void Options_Defaults_MatchArchitectureSection9()
+    {
+        // Arrange / Act
+        var o = new ConsumerResilienceOptions();
+
+        // Assert
+        Assert.Equal([TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15)], o.RetryIntervals);
+        Assert.Equal([TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(15)], o.RedeliveryIntervals);
+        Assert.Equal(10, o.KillSwitchActivationThreshold);
+        Assert.Equal(0.15, o.KillSwitchTripThreshold);
+        Assert.Equal(TimeSpan.FromMinutes(1), o.KillSwitchRestartTimeout);
+    }
 }
