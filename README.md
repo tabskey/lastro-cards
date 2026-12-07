@@ -1,1 +1,105 @@
 # lastro-cards
+
+Serviço de cartões do Lastro: consome `PropostaGerada` e emite os cartões da faixa (1 ou 2). Faz parte do projeto [lastro](https://github.com/tabskey/lastro), onde estão a visão geral, a `ARCHITECTURE.md` e o `ROADMAP.md`.
+
+Estado atual: esqueleto .NET 10 (Minimal API) com Serilog em JSON, persistência em MongoDB e `/health`.
+
+## Como rodar
+
+```bash
+dotnet run --project src/Cards.Api
+curl http://localhost:5175/health
+dotnet test
+```
+
+Requer o .NET 10 SDK.
+
+## Persistência
+
+MongoDB, banco `cards`, coleção `customer_cards`: um documento por cliente (`_id` = `customerId`, com `proposalId`, `maxCards`, `limitPerCard` e `cards`). Do cartão só se guardam os 4 últimos dígitos. O índice único `ux_proposalId` é criado na subida; se o Mongo estiver fora, a app sobe mesmo assim e o `/health` responde Unhealthy (ele faz ping no Mongo).
+
+## Consumer de `PropostaGerada`
+
+Fila de recepção criada pelo MassTransit: `PropostaGerada` (RabbitMQ). Ao receber o evento:
+
+- **Aprovada:** grava o direito (`maxCards`, `limitPerCard`) e emite os cartões da faixa (2 para score 501–1000, 1 para 101–500) no mesmo documento.
+- **Negada:** registra só os ids no log e confirma a mensagem; nada é salvo.
+- **Duplicada (mesmo `proposalId` já gravado):** registra e confirma; nenhum cartão novo.
+- **Conflito (outro `proposalId` para o mesmo cliente, ou o `proposalId` já gravado em outro cliente):** lança `InconsistentProposalException`; a mensagem vai para a fila `PropostaGerada_error`, sem retry.
+
+Uma entrega duplicada concorrente esbarra no índice único na inserção: o retry reavalia a mensagem e a trata como duplicada.
+
+## Resiliência do consumer
+
+Retry imediato em memória (1s, 5s, 15s), depois redelivery com atraso (1, 5 e 15 min, via plugin `rabbitmq_delayed_message_exchange`, já instalado na imagem do compose) e, esgotado tudo, a mensagem vai para `PropostaGerada_error`. Um Kill Switch protege o Mongo. Tudo configurável na seção `Resilience` (padrões do `appsettings.json`).
+
+### O que acontece em cada falha
+
+| Falha | O que acontece |
+|---|---|
+| Mongo fora do ar antes da inserção | Retry 3x (1s/5s/15s), depois redelivery 3x (1/5/15 min), depois `PropostaGerada_error` (cada redelivery repete o ciclo de retry: até 4 × 4 = 16 tentativas com os padrões). |
+| Inserção gravada mas ack perdido, ou duplicata concorrente | Retry reavalia a mensagem: `Duplicate`, confirma. Nenhum cartão novo. |
+| Processo cai depois da inserção e antes do ack | O broker reentrega; a reavaliação dá `Duplicate` e confirma. |
+| Dado inválido (`InconsistentProposalException`, `ArgumentException`) | Vai direto para `PropostaGerada_error`, sem retry nem redelivery. |
+| Kill Switch | Com 10 mensagens ou mais, se 15% falharem, o endpoint para de consumir por 1 min e depois volta. As mensagens esperam na fila. |
+| Reprocessar a partir de `_error` | Idempotente: se a gravação nunca aconteceu (ex.: Mongo fora), emite os cartões uma vez; se já aconteceu, dá `Duplicate` e confirma; dado inválido volta a falhar (`InconsistentProposalException`/`ArgumentException`). Nunca duplica cartões. |
+
+A idempotência vem de três coisas: a inserção é um único documento atômico, o `Decide` roda antes de gravar e os índices únicos barram duplicatas.
+
+Limitação: o filtro de exceções do Kill Switch só aceita "contar apenas estas", não "ignorar estas". Por isso dados inválidos também entram na conta dele.
+
+### Encurtar os intervalos para uma demo
+
+Cada variável sobrescreve um índice do array do `appsettings.json` (índices não informados mantêm o valor padrão), então defina todos:
+
+```bash
+Resilience__RetryIntervals__0=00:00:01 Resilience__RetryIntervals__1=00:00:01 Resilience__RetryIntervals__2=00:00:01 \
+Resilience__RedeliveryIntervals__0=00:00:10 Resilience__RedeliveryIntervals__1=00:00:10 Resilience__RedeliveryIntervals__2=00:00:10 \
+dotnet run --project src/Cards.Api
+```
+
+Para o Kill Switch: `Resilience__KillSwitchActivationThreshold`, `Resilience__KillSwitchTripThreshold` e `Resilience__KillSwitchRestartTimeout`.
+
+## Consulta de cartões
+
+`GET /api/v1/cartoes/{clienteId}` devolve os cartões mascarados do cliente e o limite por cartão.
+
+```bash
+curl http://localhost:5175/api/v1/cartoes/<clienteId>
+```
+
+```json
+{
+  "customerId": "...",
+  "maxCards": 2,
+  "limitPerCard": 5000.00,
+  "cards": [
+    { "maskedNumber": "**** **** **** 1234", "expiry": "12/31", "limit": 5000.00, "status": "Active" }
+  ]
+}
+```
+
+- **404:** o cliente não tem cartões (proposta negada ou ainda não processada).
+- **Aberto nesta entrega:** sem JWT; a checagem de dono é um próximo passo (ARCHITECTURE §18.1).
+- O nome do titular não é devolvido de propósito (minimização, LGPD).
+
+## Variáveis de ambiente
+
+| Variável | Descrição |
+|---|---|
+| `ConnectionStrings__Cards` | Connection string do MongoDB. Obrigatória; em desenvolvimento vem do `appsettings.Development.json`. |
+| `RabbitMq__Host` | Host do RabbitMQ. Obrigatória. |
+| `RabbitMq__Username` | Usuário do RabbitMQ. Obrigatória. |
+| `RabbitMq__Password` | Senha do RabbitMQ. Obrigatória. |
+
+Além das padrão do ASP.NET Core (`ASPNETCORE_URLS`, `ASPNETCORE_ENVIRONMENT`).
+
+## CI
+
+O GitHub Actions (`.github/workflows/ci.yml`) roda em push na `main` e em PRs: `dotnet format --verify-no-changes`, `dotnet build -warnaserror` e `dotnet test` com coverlet. Falha se a cobertura de linhas ficar abaixo de 80% (todo o código conta, exceto Infrastructure e Program.cs).
+
+Para reproduzir o gate localmente:
+
+```bash
+dotnet test /p:CollectCoverage=true
+```
