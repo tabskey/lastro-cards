@@ -14,6 +14,8 @@ dotnet test
 
 Requer o .NET 10 SDK.
 
+A API precisa da chave pública de desenvolvimento em `lastro/secrets/jwt-public.pem`, gerada por `lastro/scripts/dev-keys.sh` (script na branch `feat/phase-2-auth` do `lastro`).
+
 ## Persistência
 
 MongoDB, banco `cards`, coleção `customer_cards`: um documento por cliente (`_id` = `customerId`, com `proposalId`, `maxCards`, `limitPerCard` e `cards`). Do cartão só se guardam os 4 últimos dígitos. O índice único `ux_proposalId` é criado na subida; se o Mongo estiver fora, a app sobe mesmo assim e o `/health` responde Unhealthy (ele faz ping no Mongo).
@@ -65,7 +67,8 @@ Para o Kill Switch: `Resilience__KillSwitchActivationThreshold`, `Resilience__Ki
 `GET /api/v1/cartoes/{clienteId}` devolve os cartões mascarados do cliente e o limite por cartão.
 
 ```bash
-curl http://localhost:5175/api/v1/cartoes/<clienteId>
+curl -H "Authorization: Bearer <token do login do lastro-customers>" \
+  http://localhost:5175/api/v1/cartoes/<clienteId>
 ```
 
 ```json
@@ -79,8 +82,8 @@ curl http://localhost:5175/api/v1/cartoes/<clienteId>
 }
 ```
 
-- **404:** o cliente não tem cartões (proposta negada ou ainda não processada).
-- **Aberto nesta entrega:** sem JWT; a checagem de dono é um próximo passo (ARCHITECTURE §18.1).
+- **401:** token ausente, inválido ou expirado.
+- **404:** o cliente não tem cartões (proposta negada ou ainda não processada) ou o `clienteId` não é o dono do token (`sub`). Mesma resposta nos dois casos, sem corpo, para não revelar a existência de outro cliente.
 - O nome do titular não é devolvido de propósito (minimização, LGPD).
 
 ## Variáveis de ambiente
@@ -91,6 +94,7 @@ curl http://localhost:5175/api/v1/cartoes/<clienteId>
 | `RabbitMq__Host` | Host do RabbitMQ. Obrigatória. |
 | `RabbitMq__Username` | Usuário do RabbitMQ. Obrigatória. |
 | `RabbitMq__Password` | Senha do RabbitMQ. Obrigatória. |
+| `Jwt__PublicKeyPath` | Caminho do PEM da chave pública que valida os tokens do `lastro-customers` (só a pública). Obrigatória na subida; em desenvolvimento vem do `appsettings.Development.json`. |
 
 Além das padrão do ASP.NET Core (`ASPNETCORE_URLS`, `ASPNETCORE_ENVIRONMENT`).
 
@@ -113,7 +117,6 @@ docker build -t lastro-cards .
 ## Próximos passos
 
 - 2º cartão sob demanda: a faixa 501–1000 emite só o 1º, e `POST /api/v1/cartoes/{clienteId}` emite o 2º com update atômico (T-407, ARCHITECTURE §18.2).
-- `GET /api/v1/cartoes/{clienteId}` com JWT e checagem de dono.
 
 ## CI
 
