@@ -2,7 +2,7 @@
 
 Serviço de cartões do Lastro: consome `PropostaGerada` e emite os cartões da faixa (1 ou 2). Faz parte do projeto [lastro](https://github.com/tabskey/lastro), onde estão a visão geral, a `ARCHITECTURE.md` e o `ROADMAP.md`.
 
-Estado atual: esqueleto .NET 10 (Minimal API) com Serilog em JSON, persistência em MongoDB e `/health`.
+Estado atual: .NET 10 (Minimal API) com o consumidor de `PropostaGerada`, persistência em MongoDB, consulta de cartões, Serilog em JSON e `/health`.
 
 ## Como rodar
 
@@ -42,7 +42,7 @@ Retry imediato em memória (1s, 5s, 15s), depois redelivery com atraso (1, 5 e 1
 | Processo cai depois da inserção e antes do ack | O broker reentrega; a reavaliação dá `Duplicate` e confirma. |
 | Dado inválido (`InconsistentProposalException`, `ArgumentException`) | Vai direto para `PropostaGerada_error`, sem retry nem redelivery. |
 | Kill Switch | Com 10 mensagens ou mais, se 15% falharem, o endpoint para de consumir por 1 min e depois volta. As mensagens esperam na fila. |
-| Reprocessar a partir de `_error` | Idempotente: se a gravação nunca aconteceu (ex.: Mongo fora), emite os cartões uma vez; se já aconteceu, dá `Duplicate` e confirma; dado inválido volta a falhar (`InconsistentProposalException`/`ArgumentException`). Nunca duplica cartões. |
+| Reprocessar a partir de `_error` | Pela UI do RabbitMQ: Queues → `PropostaGerada_error` → **Move messages** para a fila `PropostaGerada` (plugins shovel na imagem do RabbitMQ do repo `lastro`). Idempotente: se a gravação nunca aconteceu (ex.: Mongo fora), emite os cartões uma vez; se já aconteceu, dá `Duplicate` e confirma; dado inválido volta a falhar (`InconsistentProposalException`/`ArgumentException`). Nunca duplica cartões. |
 
 A idempotência vem de três coisas: a inserção é um único documento atômico, o `Decide` roda antes de gravar e os índices únicos barram duplicatas.
 
@@ -101,6 +101,19 @@ Além das padrão do ASP.NET Core (`ASPNETCORE_URLS`, `ASPNETCORE_ENVIRONMENT`).
 ```bash
 docker build -t lastro-cards .
 ```
+
+## Decisões técnicas
+
+- **MongoDB com um documento por cliente** (`_id` = `customerId`): o direito e os cartões ficam juntos, e a inserção é um único documento atômico.
+- **Idempotência sem inbox:** o `Decide` avalia o que já existe antes de gravar, e índices únicos barram duplicatas concorrentes.
+- **Número do cartão:** só os 4 últimos dígitos são guardados e expostos; o gerador usa Luhn e uma fonte de dígitos injetada (`IRandomDigitSource`), testável sem aleatoriedade.
+- **Kill Switch** protege o Mongo: se ele cai, o serviço para de consumir em vez de martelar a dependência.
+- **Minimização (LGPD):** a resposta não traz o nome do titular, e os logs levam ids, nunca o documento.
+
+## Próximos passos
+
+- 2º cartão sob demanda: a faixa 501–1000 emite só o 1º, e `POST /api/v1/cartoes/{clienteId}` emite o 2º com update atômico (T-407, ARCHITECTURE §18.2).
+- `GET /api/v1/cartoes/{clienteId}` com JWT e checagem de dono.
 
 ## CI
 
