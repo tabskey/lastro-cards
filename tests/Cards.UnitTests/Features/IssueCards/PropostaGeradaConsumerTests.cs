@@ -75,7 +75,7 @@ public class PropostaGeradaConsumerTests
     [InlineData(501, 2, 5000)]
     [InlineData(300, 1, 1000)]
     [InlineData(101, 1, 1000)]
-    public async Task Consume_NothingStored_SavesEntitlementAndIssuesBandCards(int score, int maxCards, int limit)
+    public async Task Consume_NothingStored_SavesEntitlementAndIssuesOnlyFirstCard(int score, int maxCards, int limit)
     {
         // Arrange
         var message = Proposal(ProposalStatus.Approved, score, maxCards, limit);
@@ -96,7 +96,7 @@ public class PropostaGeradaConsumerTests
         Assert.Equal(message.ProposalId, saved.ProposalId);
         Assert.Equal(maxCards, saved.MaxCards);
         Assert.Equal(limit, saved.LimitPerCard);
-        Assert.Equal(maxCards, saved.Cards.Count);
+        Assert.Single(saved.Cards);
         Assert.All(saved.Cards, c =>
         {
             Assert.Equal(limit, c.Limit);

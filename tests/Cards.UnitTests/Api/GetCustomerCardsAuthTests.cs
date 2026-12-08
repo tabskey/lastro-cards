@@ -103,7 +103,7 @@ public class GetCustomerCardsAuthTests(CardsApiFactory factory) : IClassFixture<
         var body = System.Text.Json.JsonSerializer.Deserialize<CustomerCardsResponse>(raw,
             new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
         Assert.Equal(id, body!.CustomerId);
-        Assert.Equal(2, body.Cards.Count);
+        Assert.Single(body.Cards);
         Assert.All(body.Cards, c => Assert.StartsWith("**** **** **** ", c.MaskedNumber));
     }
 

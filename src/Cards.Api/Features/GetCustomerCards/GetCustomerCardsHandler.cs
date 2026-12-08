@@ -13,9 +13,10 @@ public sealed class GetCustomerCardsHandler(ICustomerCardsRepository repository)
         }
 
         var cards = customerCards.Cards
-            .Select(c => new CardResponse($"**** **** **** {c.Last4}", c.Expiry, c.Limit, c.Status.ToString()))
+            .Select(CardResponse.From)
             .ToList();
         return TypedResults.Ok(new CustomerCardsResponse(
-            customerCards.CustomerId, customerCards.MaxCards, customerCards.LimitPerCard, cards));
+            customerCards.CustomerId, customerCards.MaxCards, customerCards.LimitPerCard, cards,
+            customerCards.MaxCards - customerCards.Cards.Count));
     }
 }

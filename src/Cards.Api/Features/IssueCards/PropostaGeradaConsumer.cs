@@ -26,8 +26,8 @@ public sealed class PropostaGeradaConsumer(
                 var cards = CustomerCards.IssueFrom(
                     m.CustomerId, m.ProposalId, m.CustomerName, m.MaxCards, m.LimitPerCard, generator, clock);
                 await repository.AddAsync(cards, context.CancellationToken);
-                logger.LogInformation("Issued {Count} cards for customer {CustomerId} from proposal {ProposalId}",
-                    cards.Cards.Count, m.CustomerId, m.ProposalId);
+                logger.LogInformation("Issued first card for customer {CustomerId} from proposal {ProposalId}",
+                    m.CustomerId, m.ProposalId);
                 break;
             case IssuanceDecision.Duplicate:
                 logger.LogInformation("Proposal {ProposalId} for customer {CustomerId} already processed; ignoring", m.ProposalId, m.CustomerId);

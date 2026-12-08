@@ -33,9 +33,8 @@ public sealed class CustomerCards
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(limitPerCard, 0m);
 
         var expiry = clock.GetUtcNow().AddYears(5).ToString("MM/yy", CultureInfo.InvariantCulture);
-        var cards = Enumerable.Range(0, maxCards)
-            .Select(_ => new Card(generator.Generate().Last4, holderName, expiry, limitPerCard, CardStatus.Active))
-            .ToList();
+        // Only the first card is issued; the rest are requested on demand (POST /cartoes/{clienteId}).
+        IReadOnlyList<Card> cards = [new Card(generator.Generate().Last4, holderName, expiry, limitPerCard, CardStatus.Active)];
         return new CustomerCards(customerId, proposalId, maxCards, limitPerCard, cards);
     }
 

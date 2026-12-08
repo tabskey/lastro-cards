@@ -52,7 +52,7 @@ public class CardsMongoMappingTests
         Assert.Equal(BsonType.Decimal128, doc["limitPerCard"].BsonType);
         Assert.Equal(5000m, doc["limitPerCard"].ToDecimal());
         var cards = doc["cards"].AsBsonArray;
-        Assert.Equal(2, cards.Count);
+        Assert.Single(cards);
         Assert.All(cards, c =>
         {
             var card = c.AsBsonDocument;
