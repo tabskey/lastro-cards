@@ -2,10 +2,14 @@ using Cards.Api.Domain;
 using Cards.Api.Features.GetCustomerCards;
 using Cards.Api.Features.IssueCards;
 using Cards.Api.Infrastructure;
+using Cards.Api.Infrastructure.Security;
 
 using MassTransit;
 
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
 
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -65,6 +69,24 @@ builder.Services.AddMassTransit(x =>
     });
 });
 
+builder.Services.Configure<JwtValidationOptions>(builder.Configuration.GetSection("Jwt"));
+builder.Services.AddSingleton(sp =>
+{
+    var path = sp.GetRequiredService<IOptions<JwtValidationOptions>>().Value.PublicKeyPath;
+    // Relative paths resolve against the content root, not the working directory.
+    var full = string.IsNullOrWhiteSpace(path) ? path : Path.GetFullPath(path, builder.Environment.ContentRootPath);
+    return RsaKeyLoader.LoadPublic(full);
+});
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+    .Configure<RsaSecurityKey, IOptions<JwtValidationOptions>>((o, key, jwt) =>
+    {
+        o.MapInboundClaims = false;
+        o.IncludeErrorDetails = false; // don't tell callers which check failed
+        o.TokenValidationParameters = JwtValidation.Parameters(jwt.Value, key);
+    });
+builder.Services.AddAuthorization();
+
 builder.Services.AddHealthChecks()
     .AddAsyncCheck("mongodb", async ct =>
     {
@@ -80,6 +102,12 @@ builder.Services.AddHealthChecks()
     });
 
 var app = builder.Build();
+
+// Fail fast if the JWT public key is missing or invalid.
+_ = app.Services.GetRequiredService<RsaSecurityKey>();
+
+app.UseAuthentication();
+app.UseAuthorization();
 
 app.MapHealthChecks("/health");
 app.MapGetCustomerCards();
