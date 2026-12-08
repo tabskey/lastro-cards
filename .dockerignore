@@ -1,0 +1,14 @@
+**/bin/
+**/obj/
+**/TestResults/
+coverage/
+tests/
+.git/
+.github/
+.vs/
+.vscode/
+**/appsettings.Development.json
+**/launchSettings.json
+*.md
+Dockerfile
+.dockerignore
