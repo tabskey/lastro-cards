@@ -1,8 +1,8 @@
 # lastro-cards
 
-Serviço de cartões do Lastro: consome `PropostaGerada` e emite os cartões da faixa (1 ou 2). Faz parte do projeto [lastro](https://github.com/tabskey/lastro), onde estão a visão geral, a `ARCHITECTURE.md` e o `ROADMAP.md`.
+Serviço de cartões do Lastro: consome `PropostaGerada` e emite o 1º cartão e guarda o direito da faixa (1 ou 2 cartões). Faz parte do projeto [lastro](https://github.com/tabskey/lastro), onde estão a visão geral, a `ARCHITECTURE.md` e o `ROADMAP.md`.
 
-Estado atual: .NET 10 (Minimal API) com o consumidor de `PropostaGerada`, persistência em MongoDB, consulta de cartões, Serilog em JSON e `/health`.
+Estado atual: .NET 10 (Minimal API) com o consumidor de `PropostaGerada`, persistência em MongoDB, consulta de cartões, pedido do cartão adicional, Serilog em JSON e `/health`.
 
 ## Como rodar
 
@@ -12,7 +12,7 @@ curl http://localhost:5175/health
 dotnet test
 ```
 
-Requer o .NET 10 SDK.
+Requer o .NET 10 SDK. Os testes de concorrência usam Testcontainers (MongoDB real), então `dotnet test` precisa de Docker ou Podman rodando.
 
 A API precisa da chave pública de desenvolvimento em `lastro/secrets/jwt-public.pem`, gerada por `lastro/scripts/dev-keys.sh` (script na branch `feat/phase-2-auth` do `lastro`).
 
@@ -24,7 +24,7 @@ MongoDB, banco `cards`, coleção `customer_cards`: um documento por cliente (`_
 
 Fila de recepção criada pelo MassTransit: `PropostaGerada` (RabbitMQ). Ao receber o evento:
 
-- **Aprovada:** grava o direito (`maxCards`, `limitPerCard`) e emite os cartões da faixa (2 para score 501–1000, 1 para 101–500) no mesmo documento.
+- **Aprovada:** grava o direito (`maxCards`, `limitPerCard`) e emite só o 1º cartão no mesmo documento. A faixa define quantos cartões o cliente pode ter (`maxCards`: 2 para score 501–1000, 1 para 101–500); o 2º é pedido depois (veja "Pedido de cartão adicional").
 - **Negada:** registra só os ids no log e confirma a mensagem; nada é salvo.
 - **Duplicada (mesmo `proposalId` já gravado):** registra e confirma; nenhum cartão novo.
 - **Conflito (outro `proposalId` para o mesmo cliente, ou o `proposalId` já gravado em outro cliente):** lança `InconsistentProposalException`; a mensagem vai para a fila `PropostaGerada_error`, sem retry.
@@ -78,13 +78,24 @@ curl -H "Authorization: Bearer <token do login do lastro-customers>" \
   "limitPerCard": 5000.00,
   "cards": [
     { "maskedNumber": "**** **** **** 1234", "expiry": "12/31", "limit": 5000.00, "status": "Active" }
-  ]
+  ],
+  "remainingCards": 1
 }
 ```
 
 - **401:** token ausente, inválido ou expirado.
 - **404:** o cliente não tem cartões (proposta negada ou ainda não processada) ou o `clienteId` não é o dono do token (`sub`). Mesma resposta nos dois casos, sem corpo, para não revelar a existência de outro cliente.
+- `remainingCards` = `maxCards` menos os cartões já emitidos (quantos ainda podem ser pedidos).
 - O nome do titular não é devolvido de propósito (minimização, LGPD).
+
+## Pedido de cartão adicional
+
+`POST /api/v1/cartoes/{clienteId}` (sem corpo) emite mais um cartão, com o mesmo titular e limite do 1º.
+
+- **201:** cartão emitido (corpo com o número mascarado, validade, limite e status).
+- **409:** o cliente já tem `maxCards` cartões (`ProblemDetails`), inclusive quando dois pedidos simultâneos disputam a última vaga.
+- **404:** sem cartões, ou `clienteId` diferente do `sub` do token (sem corpo). **401:** token ausente ou inválido.
+- A regra é imposta por um único `UpdateOne` atômico no Mongo (`cards.length < maxCards` no filtro, `$push` no update), então pedidos concorrentes nunca passam do máximo.
 
 ## Variáveis de ambiente
 
@@ -113,10 +124,6 @@ docker build -t lastro-cards .
 - **Número do cartão:** só os 4 últimos dígitos são guardados e expostos; o gerador usa Luhn e uma fonte de dígitos injetada (`IRandomDigitSource`), testável sem aleatoriedade.
 - **Kill Switch** protege o Mongo: se ele cai, o serviço para de consumir em vez de martelar a dependência.
 - **Minimização (LGPD):** a resposta não traz o nome do titular, e os logs levam ids, nunca o documento.
-
-## Próximos passos
-
-- 2º cartão sob demanda: a faixa 501–1000 emite só o 1º, e `POST /api/v1/cartoes/{clienteId}` emite o 2º com update atômico (T-407, ARCHITECTURE §18.2).
 
 ## CI
 

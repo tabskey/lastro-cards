@@ -22,7 +22,7 @@ public class CustomerCardsTests
     [Theory]
     [InlineData(1, 1000)]
     [InlineData(2, 5000)]
-    public void IssueFrom_ApprovedBand_IssuesAllCardsWithEntitlement(int maxCards, int limit)
+    public void IssueFrom_ApprovedBand_IssuesOnlyFirstCardAndStoresEntitlement(int maxCards, int limit)
     {
         // Arrange
 
@@ -34,7 +34,7 @@ public class CustomerCardsTests
         Assert.Equal(ProposalId, sut.ProposalId);
         Assert.Equal(maxCards, sut.MaxCards);
         Assert.Equal(limit, sut.LimitPerCard);
-        Assert.Equal(maxCards, sut.Cards.Count);
+        Assert.Single(sut.Cards);
         Assert.All(sut.Cards, c => Assert.Equal(limit, c.Limit));
     }
 
@@ -70,11 +70,11 @@ public class CustomerCardsTests
     }
 
     [Fact]
-    public void IssueFrom_Approved_Last4AreFourDigitsFromSeparateGenerations()
+    public void IssueFrom_Approved_FirstCardLast4AreFourDigitsFromGenerator()
     {
         // Arrange
         var reference = Gen(7);
-        var expected = new[] { reference.Generate().Last4, reference.Generate().Last4 };
+        var expected = new[] { reference.Generate().Last4 };
 
         // Act
         var sut = Issue(maxCards: 2, seed: 7);
